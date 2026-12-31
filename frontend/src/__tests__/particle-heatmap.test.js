@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { renderHeatmap, TOTAL_H, findClosestPoint, colorForIntensity, HEATMAP_HUE } from '../particle-heatmap.js';
+import { renderHeatmap, TOTAL_H, LABEL_W, findClosestPoint, colorForIntensity, HEATMAP_HUE } from '../particle-heatmap.js';
 import { PARTICLE_BINS } from '../room-charts.js';
 
 vi.mock('../charts.js', () => ({ xTickCallback: vi.fn() }));
@@ -157,10 +157,9 @@ describe('renderHeatmap with stepMs', () => {
 
     it('cell width equals stepMs / rangeMs * plotW', () => {
         const cssW = 400;
-        const LABEL_W = 38;
         const plotW = cssW - LABEL_W;
         const rangeMs = xRange.max - xRange.min; // 10000
-        const expectedCellW = (STEP / rangeMs) * plotW; // 36.2
+        const expectedCellW = (STEP / rangeMs) * plotW;
         const canvas = makeCanvas(cssW);
         const particles = makeParticles({
             p03: [{ x: 1000, y: 500 }],

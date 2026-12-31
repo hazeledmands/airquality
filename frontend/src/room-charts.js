@@ -177,7 +177,7 @@ export function alignTo(base, hourly) {
 
 // outdoorPM is the outdoor PM2.5 series (outdoor-air.js), drawn on rooms
 // that measure PM2.5.
-export function buildCombinedDatasets(room, { outdoorTempEnabled = false, currentWeather = [], stepMs = 0, outdoorPM = null } = {}) {
+export function buildCombinedDatasets(room, { outdoorTempEnabled = false, currentWeather = [], outdoorPM = null } = {}) {
     const datasets = [];
     // With several devices in one room, all lines of a metric share a color;
     // the device name in the label tells them apart in the tooltip.

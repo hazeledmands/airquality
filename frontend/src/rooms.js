@@ -1,4 +1,4 @@
-import { REFRESH_MS, cToF, filterByRange, buildRoomDatasets, computeStatus, getAspectRatio, makeWeatherTempSeries, makeUVSeries, extractDaylightPairs, applyNewAnnotation, removeAnnotation } from './data.js';
+import { REFRESH_MS, cToF, buildRoomDatasets, computeStatus, getAspectRatio, makeWeatherTempSeries, makeUVSeries, extractDaylightPairs, applyNewAnnotation, removeAnnotation } from './data.js';
 import { CHART_ANIMATION_MS, Y_AXIS_PADDING, pinAxisWidth, MUTED_TEXT } from './config.js';
 import { xTickCallback } from './charts.js';
 import { combinedChartOpts, buildCombinedDatasets, PARTICLE_BINS, formatLatestValues } from './room-charts.js';
@@ -251,10 +251,6 @@ function buildRoomDOM(rooms) {
 
     const ar = getAspectRatio(window.innerWidth);
 
-    if (currentWeather.length > 0) {
-        container.appendChild(buildWeatherCard(currentWeather, ar));
-    }
-
     if (tempestEmpty(currentTempest)) {
         container.appendChild(buildEmptyTempestSection(currentTempest.station));
     } else if (hasTempest(currentTempest)) {
@@ -322,6 +318,11 @@ function buildRoomDOM(rooms) {
                 stepMs: currentStepSize,
             }));
         }
+    }
+
+    // Open-Meteo goes last: on-site readings come before modelled ones.
+    if (currentWeather.length > 0) {
+        container.appendChild(buildWeatherCard(currentWeather, ar));
     }
 
     if (reorder) reorder.bindItems();
@@ -401,7 +402,7 @@ function updateCharts(data) {
     for (const room of rooms) {
         const rc = roomCharts.find(r => r.room === room.name);
         if (!rc) continue;
-        rc.chart.data.datasets = buildCombinedDatasets(room, { outdoorTempEnabled, currentWeather: outdoorTemp, stepMs: currentStepSize, outdoorPM });
+        rc.chart.data.datasets = buildCombinedDatasets(room, { outdoorTempEnabled, currentWeather: outdoorTemp, outdoorPM });
         rc.roomData = room;
     }
 
