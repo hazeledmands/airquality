@@ -1,5 +1,5 @@
 // Package config loads the optional YAML config file: sensor hosts, weather
-// location, Tempest station settings, and per-sensor room assignments and
+// location, Tempest station and Victron logger settings, and per-sensor room assignments and
 // calibration offsets.
 //
 // Secrets (SENSIBO_API_KEY, TEMPEST_TOKEN, DATABASE_URL) are never read from
@@ -20,12 +20,14 @@ import (
 
 	"github.com/hazel/airquality/calc"
 	"github.com/hazel/airquality/logger"
+	"github.com/hazel/airquality/victron"
 )
 
 type Config struct {
 	PurpleAir PurpleAir `yaml:"purpleair"`
 	Weather   Weather   `yaml:"weather"`
 	Tempest   Tempest   `yaml:"tempest"`
+	Victron   Victron   `yaml:"victron"`
 	// Sensors is keyed by "source/sensor_id", e.g. "purpleair/a4:e5:7c:28:49:7".
 	Sensors map[string]Sensor `yaml:"sensors"`
 }
@@ -52,6 +54,12 @@ type Tempest struct {
 	// Events turns the WebSocket listener for lightning strikes and rain
 	// start on or off. Default on.
 	Events *bool `yaml:"events"`
+}
+
+// Victron points at the Victron Bluetooth logger (vlog) battery readings come
+// from. Empty means no battery recording. VICTRON_URL overrides it.
+type Victron struct {
+	URL string `yaml:"url"`
 }
 
 // PollEvery returns the REST poll interval, defaulting to one minute.
@@ -107,6 +115,11 @@ func (c Config) validate() error {
 	}
 	if c.Tempest.PollInterval != 0 && c.Tempest.PollInterval < 30*time.Second {
 		return errors.New("tempest: poll_interval must be at least 30s")
+	}
+	if c.Victron.URL != "" {
+		if err := victron.ValidateURL(c.Victron.URL); err != nil {
+			return fmt.Errorf("victron: url %w", err)
+		}
 	}
 	for key := range c.Sensors {
 		source, id, ok := strings.Cut(key, "/")

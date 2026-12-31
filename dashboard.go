@@ -35,6 +35,7 @@ type dashboardData struct {
 	Weather     []weatherReading `json:"weather"`
 	Annotations []annotationJSON `json:"annotations"`
 	Tempest     tempestData      `json:"tempest"`
+	Battery     batteryData      `json:"battery"`
 	// OutdoorAir is Open-Meteo's hourly air quality in the range; Forecast is
 	// the latest forecast from 24 h ago on, whatever the range, so the page
 	// has all of the station's local today for its high and low.
@@ -395,12 +396,14 @@ func dataHandler(cache *dataCache, cfg config.Config) http.HandlerFunc {
 		readings, acRecords, weatherRows, annotationRows := cache.snapshotRange(from, to)
 		tempestObs, tempestEvents := cache.snapshotTempest(from, to)
 		tempestRows := rawBuckets(tempestObs)
+		var stepMs int64
 
 		if s := r.URL.Query().Get("stepSize"); s != "" {
 			if ms, err := strconv.ParseInt(s, 10, 64); err == nil && ms > 0 {
 				readings = downsampleReadings(readings, from, ms)
 				weatherRows = downsampleWeather(weatherRows, from, ms)
 				tempestRows = downsampleTempest(tempestObs, from, ms)
+				stepMs = ms
 			}
 		}
 		station, devices := cache.tempestStationInfo()
@@ -413,6 +416,7 @@ func dataHandler(cache *dataCache, cfg config.Config) http.HandlerFunc {
 			OutdoorAir:  outdoorAirRows(cache.snapshotAirQuality(from, to)),
 			Forecast:    forecastRows(cache.forecastFrom(time.Now().UTC().Add(-24 * time.Hour))),
 			Tempest:     buildTempestData(cache.tempestEnabled, station, devices, tempestRows, cache.latestTempest(from, to), tempestEvents, cfg),
+			Battery:     buildBatteryData(cache.victronEnabled, cache.snapshotBattery(from, to), from, stepMs, cfg),
 		}
 		for _, a := range annotationRows {
 			data.Annotations = append(data.Annotations, annotationJSON{

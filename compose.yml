@@ -26,6 +26,7 @@ services:
       - PURPLEAIR_HOSTS
       - TEMPEST_TOKEN
       - TEMPEST_STATION_ID
+      - VICTRON_URL
       - ANTHROPIC_API_KEY
       - OPENAI_API_KEY
       - HOME=/home/dev

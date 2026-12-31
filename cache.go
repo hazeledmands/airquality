@@ -13,6 +13,7 @@ import (
 	"github.com/hazel/airquality/openmeteo"
 	"github.com/hazel/airquality/store"
 	"github.com/hazel/airquality/tempest"
+	"github.com/hazel/airquality/victron"
 )
 
 const cacheDuration = 30 * 24 * time.Hour
@@ -50,11 +51,16 @@ type dataCache struct {
 	// tempestEnabled is true when Tempest recording runs; the dashboard
 	// then explains an empty range instead of hiding the section.
 	tempestEnabled bool
+
+	// Battery readings per device, oldest first; see victron_data.go.
+	battery        map[string][]victron.Reading
+	batteryOrder   []string
+	victronEnabled bool
 }
 
-// newDataCache backfills from Postgres. withTempest also loads the Tempest
-// tables, which exist only once their migration is applied.
-func newDataCache(ctx context.Context, db *store.Store, withTempest bool) (*dataCache, error) {
+// newDataCache backfills from Postgres. withTempest and withVictron also load
+// those tables, which exist only once their migrations are applied.
+func newDataCache(ctx context.Context, db *store.Store, withTempest, withVictron bool) (*dataCache, error) {
 	c := &dataCache{
 		seenReadings: make(map[string]bool),
 		seenACStates: make(map[string]bool),
@@ -99,6 +105,16 @@ func newDataCache(ctx context.Context, db *store.Store, withTempest bool) (*data
 			c.addTempestEvent(e)
 		}
 		log.Printf("Cache backfilled: %d Tempest observations, %d Tempest events", len(obs), len(evs))
+	}
+	c.victronEnabled = withVictron
+	if withVictron {
+		to := time.Now().UTC()
+		rows, err := db.QueryBatteryReadings(ctx, to.Add(-cacheDuration), to)
+		if err != nil {
+			return nil, fmt.Errorf("backfill battery readings: %w", err)
+		}
+		c.addBattery(rows)
+		log.Printf("Cache backfilled: %d battery readings", len(rows))
 	}
 	return c, nil
 }

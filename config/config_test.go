@@ -194,3 +194,13 @@ func TestLoad_TempestPollTooFastIsError(t *testing.T) {
 		t.Fatal("want error for poll_interval below 30s")
 	}
 }
+
+func TestLoad_VictronURL(t *testing.T) {
+	cfg, err := Load(writeFile(t, "victron:\n  url: http://192.168.1.50:8080\n"))
+	if err != nil || cfg.Victron.URL != "http://192.168.1.50:8080" {
+		t.Errorf("url = %q, err = %v", cfg.Victron.URL, err)
+	}
+	if _, err := Load(writeFile(t, "victron:\n  url: 192.168.1.50:8080\n")); err == nil {
+		t.Error("URL without a scheme accepted")
+	}
+}

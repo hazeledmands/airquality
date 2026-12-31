@@ -51,7 +51,7 @@ export function secondaryAspect(ar) {
     return ar >= 4 ? ar * 1.6 : ar;
 }
 
-function axis(position, title, extra = {}) {
+export function axis(position, title, extra = {}) {
     return {
         type: 'linear',
         position,
@@ -63,17 +63,19 @@ function axis(position, title, extra = {}) {
     };
 }
 
-// Legend clicks toggle a dataset and record the hidden set in the URL.
-function legendClick(_e, item, legend) {
-    const chart = legend.chart;
-    const ds = chart.data.datasets[item.datasetIndex];
-    chart.setDatasetVisibility(item.datasetIndex, !chart.isDatasetVisible(item.datasetIndex));
-    if (ds?.key) {
-        const hidden = parseHidden(getParam(HIDDEN_PARAM));
-        if (chart.isDatasetVisible(item.datasetIndex)) hidden.delete(ds.key); else hidden.add(ds.key);
-        setParam(HIDDEN_PARAM, serializeHidden(hidden));
-    }
-    chart.update();
+// Legend clicks toggle a dataset and record the hidden set in a URL param.
+export function legendClickFor(param, defaults) {
+    return (_e, item, legend) => {
+        const chart = legend.chart;
+        const ds = chart.data.datasets[item.datasetIndex];
+        chart.setDatasetVisibility(item.datasetIndex, !chart.isDatasetVisible(item.datasetIndex));
+        if (ds?.key) {
+            const hidden = parseHidden(getParam(param), defaults);
+            if (chart.isDatasetVisible(item.datasetIndex)) hidden.delete(ds.key); else hidden.add(ds.key);
+            setParam(param, serializeHidden(hidden, defaults));
+        }
+        chart.update();
+    };
 }
 
 // Size class of a panel: the outdoor chart matches the room charts, the
@@ -150,7 +152,7 @@ export function tempestPanelOpts(panel, ar, compact = isCompact()) {
                 // The direction strip has one dataset: no legend at any width.
                 keyRow: panel === 'direction' ? false : undefined,
                 position: 'bottom',
-                onClick: legendClick,
+                onClick: legendClickFor(HIDDEN_PARAM),
                 labels: { color: MUTED_TEXT, boxWidth: 16, boxHeight: 1, padding: 10, font: { size: 10 } },
             },
             tooltip: {
@@ -311,6 +313,23 @@ export function buildTempestSection(station, ar) {
     return { section, panels };
 }
 
+// Phones show a strip's key values; this adds the button revealing the rest.
+// The state is transient (not in the URL) but survives the minute refresh.
+export function addStripToggle(strip) {
+    if (!strip.querySelector('.secondary')) return;
+    const more = document.createElement('button');
+    more.type = 'button';
+    more.className = 'strip-more';
+    const sync = () => {
+        const open = strip.classList.contains('expanded');
+        more.textContent = open ? 'less' : 'more';
+        more.setAttribute('aria-expanded', String(open));
+    };
+    more.addEventListener('click', () => { strip.classList.toggle('expanded'); sync(); });
+    sync();
+    strip.appendChild(more);
+}
+
 // Sets every panel's datasets (no chart.update; the caller syncs axes first).
 // Hidden datasets come from ?tempestHidden, so reloads keep legend state.
 export function updateTempestSection(panels, tempest, stepMs) {
@@ -336,20 +355,6 @@ export function updateTempestSection(panels, tempest, stepMs) {
     const strip = document.getElementById('tempest-current');
     if (strip) {
         strip.innerHTML = formatTempestLatest(tempest?.latest, obs, events);
-        // Phones show the key values; this reveals the rest. The state is
-        // transient (not in the URL) but survives the minute refresh.
-        if (strip.querySelector('.secondary')) {
-            const more = document.createElement('button');
-            more.type = 'button';
-            more.className = 'strip-more';
-            const sync = () => {
-                const open = strip.classList.contains('expanded');
-                more.textContent = open ? 'less' : 'more';
-                more.setAttribute('aria-expanded', String(open));
-            };
-            more.addEventListener('click', () => { strip.classList.toggle('expanded'); sync(); });
-            sync();
-            strip.appendChild(more);
-        }
+        addStripToggle(strip);
     }
 }

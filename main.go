@@ -20,6 +20,7 @@ import (
 	"github.com/hazel/airquality/sensibo"
 	"github.com/hazel/airquality/store"
 	"github.com/hazel/airquality/tempest"
+	"github.com/hazel/airquality/victron"
 )
 
 type options struct {
@@ -28,6 +29,7 @@ type options struct {
 	port       int
 	verbose    bool
 	once       bool
+	noMigrate  bool
 }
 
 func parseConfig(args []string) options {
@@ -40,6 +42,7 @@ func parseConfig(args []string) options {
 	fs.BoolVar(&cfg.verbose, "verbose", false, "")
 	fs.BoolVar(&cfg.verbose, "v", false, "")
 	fs.BoolVar(&cfg.once, "once", false, "")
+	fs.BoolVar(&cfg.noMigrate, "no-migrate", false, "")
 	fs.IntVar(&cfg.port, "port", 50233, "")
 	fs.IntVar(&cfg.port, "p", 50233, "")
 
@@ -61,6 +64,7 @@ Options:
   -p, --port int            prometheus metrics port (default 50233)
   -v, --verbose             print detailed sensor data on each capture
       --once                capture once and exit
+      --no-migrate          don't apply pending schema migrations at startup
   -h, --help                show this help
 
 Environment:
@@ -72,6 +76,8 @@ Environment:
                       station with a Tempest)
   TEMPEST_API_URL     override the WeatherFlow REST/WebSocket base URLs
   TEMPEST_WS_URL      (for testing against a stub)
+  VICTRON_URL         Victron Bluetooth logger to read battery data from
+                      (overrides config)
   DATABASE_URL        PostgreSQL connection string (required)
   AUTH_USER_HEADER    request header a trusted proxy sets to the signed-in
                       user (e.g. X-authentik-username); when set, writes
@@ -110,8 +116,13 @@ func main() {
 		log.Fatal(err)
 	}
 
-	if sensiboKey == "" && len(purpleairHosts) == 0 && tempestToken == "" {
-		log.Fatal("No sensors configured. Set SENSIBO_API_KEY, PURPLEAIR_HOSTS and/or TEMPEST_TOKEN.")
+	victronURL, err := resolveVictronURL(os.Getenv("VICTRON_URL"), fileCfg)
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	if sensiboKey == "" && len(purpleairHosts) == 0 && tempestToken == "" && victronURL == "" {
+		log.Fatal("No sensors configured. Set SENSIBO_API_KEY, PURPLEAIR_HOSTS, TEMPEST_TOKEN and/or VICTRON_URL.")
 	}
 
 	dbURL := os.Getenv("DATABASE_URL")
@@ -125,13 +136,23 @@ func main() {
 	defer db.Close()
 	log.Printf("Connected to database")
 
+	// Before anything reads the schema or the port opens: a failed migration
+	// must not look like a working release.
+	if !cfg.noMigrate {
+		if err := db.Migrate(context.Background(), log.Printf); err != nil {
+			log.Fatalf("Failed to migrate the database: %v", err)
+		}
+	}
+
 	m := metrics.New()
 
 	// Tempest is optional: without its migration it is disabled, loudly,
 	// and everything else keeps running.
 	tempestEnabled := tempestStartup(context.Background(), db, tempestToken, m, log.Printf)
 
-	cache, err := newDataCache(context.Background(), db, tempestEnabled)
+	victronEnabled := victronStartup(context.Background(), db, victronURL, m, log.Printf)
+
+	cache, err := newDataCache(context.Background(), db, tempestEnabled, victronEnabled)
 	if err != nil {
 		log.Fatalf("Failed to backfill cache: %v", err)
 	}
@@ -163,6 +184,11 @@ func main() {
 		}
 	}
 
+	var batteryRec *batteryRecorder
+	if victronEnabled {
+		batteryRec = newBatteryRecorder(victron.NewClient(victronURL), db, cache, m, fileCfg)
+	}
+
 	if cfg.once {
 		captureAll(ctx, m, db, cache, fileCfg, sensiboKey, purpleairHosts, cfg.verbose)
 		if weatherRec != nil {
@@ -170,6 +196,9 @@ func main() {
 		}
 		if tempestRec != nil {
 			runTempest(ctx, tempestRec, tempestToken, tempestWS, fileCfg.Tempest, true, cfg.verbose)
+		}
+		if batteryRec != nil {
+			runVictron(ctx, batteryRec, true)
 		}
 		return
 	}
@@ -182,6 +211,9 @@ func main() {
 	// Open-Meteo, likewise: weather every 15 min, air quality and forecast hourly.
 	if weatherRec != nil {
 		go runWeather(ctx, weatherRec, false)
+	}
+	if batteryRec != nil {
+		go runVictron(ctx, batteryRec, false)
 	}
 
 	go func() {

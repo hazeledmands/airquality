@@ -43,6 +43,10 @@ type Metrics struct {
 	strikesTotal    *prometheus.CounterVec
 	tempestEnabled  prometheus.Gauge
 
+	// Battery gauges keyed by metric name; see victron.go.
+	battery        map[string]*prometheus.GaugeVec
+	victronEnabled prometheus.Gauge
+
 	// Open-Meteo extras; see openmeteo.go.
 	cloudCover, ozone, no2, so2, co, euAQI, dust, pollen *prometheus.GaugeVec
 	forecastTemp, forecastPrecipProb, forecastCloud      *prometheus.GaugeVec
@@ -138,6 +142,7 @@ func New() *Metrics {
 	)
 	m.registerTempest()
 	m.registerOpenMeteo()
+	m.registerVictron()
 	return m
 }
 

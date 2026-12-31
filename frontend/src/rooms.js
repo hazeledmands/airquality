@@ -20,6 +20,7 @@ import { fetchAuth, loginUrl } from './auth.js';
 import { getParam, setParam } from './url-state.js';
 import { buildTempestSection, updateTempestSection, buildEmptyTempestSection } from './tempest-card.js';
 import { tempestAsWeather, tempestPanelIds } from './tempest.js';
+import { batteryLayout, buildBatterySections, updateBatterySections, syncBatteryAxes } from './battery.js';
 import { outdoorPMSeries, airDatasets, formatAirLatest, formatForecastStrip, cloudSeries, hasPollen } from './outdoor-air.js';
 
 Chart.register(crosshairPlugin);
@@ -39,6 +40,7 @@ let currentWeather = [];
 let currentOutdoorAir = []; // Open-Meteo air quality rows in range
 let currentForecast = [];   // forecast hours from now on
 let currentTempest = null; // { enabled, station, observations, latest, events } from /api/data
+let currentBattery = null; // { enabled, devices: [{ name, room, latest, readings }] }
 let renderedLayout = []; // section/chart ids the DOM was last built for
 let skipAnimation = false; // set true before zoom-triggered updateCharts to avoid filler plugin errors
 
@@ -320,6 +322,15 @@ function buildRoomDOM(rooms) {
         }
     }
 
+    const battery = buildBatterySections(currentBattery, ar);
+    for (const section of battery.sections) container.appendChild(section);
+    for (const p of battery.panels) {
+        registerChart(p.chart);
+        registerZoomChart(p.chart);
+        attachTouchReadout(p.chart);
+        roomCharts.push(p);
+    }
+
     // Open-Meteo goes last: on-site readings come before modelled ones.
     if (currentWeather.length > 0) {
         container.appendChild(buildWeatherCard(currentWeather, ar));
@@ -361,10 +372,12 @@ function updateCharts(data) {
     currentOutdoorAir = data.outdoor_air || [];
     currentForecast = data.forecast || [];
     currentTempest = data.tempest || null;
+    currentBattery = data.battery || null;
+    const batteryIds = batteryLayout(currentBattery);
     const tempestShown = hasTempest(currentTempest);
     setDaylightPairs(extractDaylightPairs(weather));
 
-    if (!sensors.length && !acStates.length && !tempestShown && !tempestEmpty(currentTempest)) {
+    if (!sensors.length && !acStates.length && !tempestShown && !tempestEmpty(currentTempest) && !batteryIds.length) {
         document.getElementById('status').textContent = 'No data yet.';
         const container = document.getElementById('rooms-container');
         container.innerHTML = '<div class="no-data">Waiting for first sensor reading&hellip;</div>';
@@ -382,6 +395,7 @@ function updateCharts(data) {
         .concat(weather.length > 0 && currentOutdoorAir.length > 0 ? ['__weather__/air'] : [])
         .concat(tempestShown ? tempestPanelIds() : [])
         .concat(tempestEmpty(currentTempest) ? ['__tempest_empty__'] : [])
+        .concat(batteryIds)
         .concat(rooms.map(r => r.name));
     if (currentRooms.length !== newRooms.length || currentRooms.some((r, i) => r !== newRooms[i])) {
         for (const rc of roomCharts) rc.chart.destroy();
@@ -393,6 +407,7 @@ function updateCharts(data) {
     if (tempestShown) {
         updateTempestSection(roomCharts.filter(rc => rc.room.startsWith('__tempest__/')), currentTempest, currentStepSize);
     }
+    updateBatterySections(roomCharts.filter(rc => rc.device), currentBattery, currentStepSize);
     // The outdoor overlay prefers the on-site Tempest over Open-Meteo.
     const outdoorTemp = tempestShown ? tempestAsWeather(currentTempest.observations) : currentWeather;
 
@@ -417,6 +432,7 @@ function updateCharts(data) {
     // UV appears on both the Open-Meteo and Tempest charts; keep one scale.
     const uvRange = computeYRange(allCharts, 'yUV', 0);
     if (uvRange) syncYAxes(allCharts, 'yUV', { min: 0, max: Math.max(uvRange.max, 3) });
+    syncBatteryAxes(roomCharts.filter(rc => rc.device).map(rc => rc.chart));
     const updateMode = skipAnimation ? 'none' : undefined;
     skipAnimation = false;
     for (const rc of roomCharts) {

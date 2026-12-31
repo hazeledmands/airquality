@@ -27,15 +27,15 @@ export function tempestPanelIds() {
 // default (illuminance hidden); empty means nothing hidden.
 export const DEFAULT_HIDDEN = ['lux'];
 
-export function parseHidden(param) {
-    if (param == null) return new Set(DEFAULT_HIDDEN);
+export function parseHidden(param, defaults = DEFAULT_HIDDEN) {
+    if (param == null) return new Set(defaults);
     return new Set(param.split(',').map(s => s.trim()).filter(Boolean));
 }
 
 // Returns the query value for a hidden set, or null when it is the default.
-export function serializeHidden(hidden) {
+export function serializeHidden(hidden, defaults = DEFAULT_HIDDEN) {
     const keys = [...hidden].sort();
-    const def = [...DEFAULT_HIDDEN].sort();
+    const def = [...defaults].sort();
     if (keys.length === def.length && keys.every((k, i) => k === def[i])) return null;
     return keys.join(',');
 }

@@ -7,6 +7,7 @@ Supports:
 - [PurpleAir](https://www.purpleair.com/) (local API) — PM1.0/2.5/10, AQI, temperature, humidity, dew point, pressure, VOC
 - [Open-Meteo](https://open-meteo.com/) — outdoor temperature, humidity, UV index, wind, precipitation, sunrise/sunset (no API key required)
 - [WeatherFlow Tempest](https://tempest.earth/) (cloud API) — every field the station reports each minute (temperature, humidity, pressure, wind lull/average/gust/direction, rain and Rain Check rain, precipitation type, UV, solar radiation, illuminance, lightning count and distance, battery), plus individual lightning strikes and rain-start events
+- [Victron](https://www.victronenergy.com/) battery monitors, through the vlog Bluetooth logger's HTTP API — state of charge, power, current, voltage, consumed Ah, and the auxiliary input (temperature, starter or midpoint voltage)
 
 ## Setup
 
@@ -20,7 +21,7 @@ export SENSIBO_API_KEY="your-api-key"    # from https://home.sensibo.com/me/api
 export PURPLEAIR_HOSTS="192.168.1.218,192.168.1.219"
 ```
 
-At least one sensor source (Sensibo, PurpleAir or Tempest) must be set.
+At least one sensor source (Sensibo, PurpleAir, Tempest or Victron) must be set.
 
 ### PostgreSQL (optional)
 
@@ -30,7 +31,11 @@ Set `DATABASE_URL` to a Postgres connection string to mirror all readings to a d
 export DATABASE_URL="postgresql://user:pass@host:5432/dbname"
 ```
 
-Schema migrations live in `supabase/migrations/`. Apply them with `psql` or the Supabase CLI before first use.
+**Migrations.** The schema lives in `supabase/migrations/`, is built into the binary, and is applied at startup, before the dashboard is served: pending files run in order, each in its own transaction, and are recorded in the `schema_migrations` table. Instances starting together take turns. If one fails, it is rolled back and the app exits, naming the file. A database that was migrated by hand before this existed is recognised, and what it already has is recorded rather than run again. The database user must be able to create tables and own the existing ones.
+
+To add one, create `supabase/migrations/YYYYMMDDHHMMSS_name.sql`, with a later version than the rest. Never edit a released file. The previous release keeps running while a new one rolls out, so in a MINOR or PATCH release a migration must be one it can live with (add tables or nullable columns; don't drop or rename). Statements that can't run in a transaction, such as `CREATE INDEX CONCURRENTLY`, aren't supported.
+
+Starting a development build against a shared database migrates it too; pass `--no-migrate` to prevent that. The backfill commands never migrate.
 
 ### Outdoor weather (optional)
 
@@ -46,13 +51,13 @@ It records, on its own schedule (independent of `--interval`, about 150 calls a 
 - **Outdoor air quality** hourly (`outdoor_air_quality`, from the CAMS model): PM2.5, PM10, ozone, NO₂, SO₂, CO, US and European AQI, dust, and pollen (alder, birch, grass, mugwort, olive, ragweed; modelled only for Europe, NULL elsewhere).
 - **Forecast** hourly (`weather_forecast`): four local days from the station's local midnight (`timezone=auto`, stored in UTC) of hourly temperature, chance and amount of precipitation, cloud cover, UV, wind and weather code. Each hour keeps the latest forecast made for it.
 
-Cloud cover, air quality and forecasts need `supabase/migrations/20261121000000_open_meteo_more.sql`. Until it is applied, the app logs `OPEN-METEO EXTRAS DISABLED` and keeps recording weather as before. Values outside physical ranges are stored as NULL with a log line (at most once per variable per hour), and failed requests are retried with backoff (honouring `Retry-After`), then again after five minutes.
+Cloud cover, air quality and forecasts need `supabase/migrations/20261121000000_open_meteo_more.sql`. If it is missing (only possible with `--no-migrate`), the app logs `OPEN-METEO EXTRAS DISABLED` and keeps recording weather as before. Values outside physical ranges are stored as NULL with a log line (at most once per variable per hour), and failed requests are retried with backoff (honouring `Retry-After`), then again after five minutes.
 
 **Backfill.** `airquality weather-backfill --from DATE [--to DATE] [--delay 1s]` loads hourly weather from Open-Meteo's historical-forecast API (available up to today) and hourly air quality, in two-week requests. Re-running it is safe: weather hours already stored are kept, air quality is upserted. Only hours within `--from`..`--to` are stored (the APIs answer whole days, and the current day includes hours that are still forecasts). An hour missing any of the weather table's original values (temperature, humidity, dew point, precipitation, weather code, pressure, wind, UV) is skipped rather than stored with a zero. Backfilled history is hourly; live data is every 15 minutes. As with the Tempest backfill, a running server's dashboard sees the history after a restart.
 
 ### WeatherFlow Tempest (optional)
 
-Set `TEMPEST_TOKEN` to a personal access token (Tempest web app → Settings → Data Authorizations). The app finds the first station the token can see that has a Tempest; set `TEMPEST_STATION_ID` (or `tempest.station_id` in the config file) to pick another. Requires `DATABASE_URL` and the `tempest_observations`/`tempest_events` tables from `supabase/migrations/20261120000000_create_tempest.sql`. If the token is set but the tables are missing, Tempest is disabled with a `TEMPEST DISABLED` log line and `airquality_tempest_enabled 0`, and everything else keeps running.
+Set `TEMPEST_TOKEN` to a personal access token (Tempest web app → Settings → Data Authorizations). The app finds the first station the token can see that has a Tempest; set `TEMPEST_STATION_ID` (or `tempest.station_id` in the config file) to pick another. Requires `DATABASE_URL` and the `tempest_observations`/`tempest_events` tables from `supabase/migrations/20261120000000_create_tempest.sql`. If the token is set but the tables are missing (only possible with `--no-migrate`), Tempest is disabled with a `TEMPEST DISABLED` log line and `airquality_tempest_enabled 0`, and everything else keeps running.
 
 ```sh
 export TEMPEST_TOKEN="..."          # secret: environment only
@@ -73,6 +78,20 @@ Data comes from the WeatherFlow cloud, not the hub's UDP broadcast on port 50222
   It requests one day at a time (one-minute data is only served for short ranges; six days comes back in 30-minute buckets, which the client refuses), waits `--delay` (default 1s) between requests (longer if the API sends `Retry-After`), and upserts. Re-running it is safe and also picks up Rain Check corrections. Backfill writes to Postgres only. A running server serves the dashboard from an in-memory cache loaded at startup, so backfilled history appears there after the server restarts. Prometheus never gets it: its gauges carry only the latest live observation, and history lives in the database.
 - **Testing against a stub.** `TEMPEST_API_URL` and `TEMPEST_WS_URL` override the WeatherFlow REST and WebSocket base URLs. The token goes to whatever host they name, so they must be `https://` / `wss://`, except to a loopback host (`localhost`, `127.0.0.1`, `::1`), where `http://` / `ws://` is allowed for a local stub. Any other scheme or host is a startup error. The effective host, never the full URL, is logged.
 
+### Victron battery monitor (optional)
+
+Set `VICTRON_URL` (or `victron.url` in the config file) to the base URL of a vlog instance, the logger that receives the monitor's Bluetooth broadcasts. Requires `DATABASE_URL` and the `battery_readings` table from `supabase/migrations/20261231000000_create_battery_readings.sql`. If the URL is set but the table is missing (only possible with `--no-migrate`), battery recording is disabled with a `VICTRON DISABLED` log line and `airquality_victron_enabled 0`, and everything else keeps running.
+
+```sh
+export VICTRON_URL="http://192.168.1.50:8080"
+```
+
+- **What is stored.** The logger keeps the raw 5-second samples; this app stores one row per device per minute: mean voltage, mean/lowest/highest current and power, and the last state of charge and consumed Ah. Current and power are positive while charging. Values the monitor doesn't report are NULL.
+- **Catching up.** Once a minute it reads every finished minute after the newest stored one, so an outage here of any length fills itself in. The first run goes back 30 days. A minute the logger itself missed stays missing.
+- **Thinned data.** Above 2,000 samples the logger's API returns only the extremes, so the client asks for an hour at a time and halves the range if an answer is large enough to have been thinned.
+- **Only battery monitors** are recorded; solar chargers and inverters the logger may also see are ignored.
+- **Visibility.** Battery data appears on this app's public dashboard, `/api/data` and `/metrics`, even if the logger's own page needs a login.
+
 ### Config file (optional)
 
 Non-secret settings can live in a YAML file passed with `--config` (or `AIRQUALITY_CONFIG`). Environment variables take precedence over the file, so an env-only setup keeps working. Secrets (`SENSIBO_API_KEY`, `TEMPEST_TOKEN`, `DATABASE_URL`) are only ever read from the environment. Unknown keys are a startup error.
@@ -87,6 +106,8 @@ tempest:
   station_id: 123456           # TEMPEST_STATION_ID overrides; default: first with a Tempest
   poll_interval: 1m            # REST poll cadence (minimum 30s)
   events: true                 # WebSocket lightning/rain-start listener
+victron:
+  url: http://192.168.1.50:8080  # VICTRON_URL overrides
 sensors:                       # keyed by source/sensor_id
   purpleair/a4:e5:7c:28:49:7:
     room: Downstairs           # show this sensor in the Downstairs card
@@ -114,6 +135,7 @@ Options:
   -p, --port int            prometheus metrics port (default 50233)
   -v, --verbose             print detailed sensor data on each capture
       --once                capture once and exit
+      --no-migrate          don't apply pending schema migrations at startup
   -h, --help                show this help
 ```
 
@@ -178,6 +200,14 @@ When `TEMPEST_TOKEN` is configured, a **Tempest** section comes first, above the
 - **Lightning**: average strike distance per bucket, sized by strike count, plus each individual strike; collapses to a one-line note when there were none
 - **Station**: sea-level pressure (inHg, from station pressure and the station's elevation) and battery voltage
 
+When `VICTRON_URL` is configured, a **Battery** section per monitor sits below the rooms (titled with its configured room, `sensors: victron/<name>`, or else its name). Its strip shows charge, whether the battery is charging or being used and at how many watts, voltage, current and Ah used, from the newest raw minute in the range, with "as of" when that is more than 5 minutes old. The panels:
+- **Charge**: state of charge, 0–100%; the tooltip adds the Ah used
+- **Power**: mean watts inside a band of each interval's extremes, above zero while charging and below while using. Current is in the legend, hidden by default
+- **Voltage**: battery voltage, plus starter or midpoint voltage if measured
+- **Battery temperature**: only if the monitor measures it, on the same °F axis as the rooms
+
+Legend toggles persist in the URL (`?batteryHidden=current`; absent means the default, current hidden).
+
 The dashboard always requests downsampled data (about 500 points per range), and each field is aggregated by what it means: maximum gust, minimum lull, summed rain and strikes, wettest minute kept, daily total that survives the midnight reset, vector-mean direction. Legend toggles persist in the URL (`?tempestHidden=lux,gust`; absent means the default, illuminance hidden). When recording is on but the range has no observations, the section says so instead of disappearing. The "Outdoor temp" overlay uses the Tempest instead of Open-Meteo when both are present.
 
 Port `50233` is the production default. When testing locally, use a different port such as `--port 50234`.
@@ -235,6 +265,19 @@ The Tempest sets `airquality_temperature_celsius`, `_humidity_percent`, `_dewpoi
 | `airquality_tempest_rain_start_events_total` | Rain-start events received |
 | `airquality_tempest_last_strike_distance_km` / `_energy` / `_timestamp_seconds` | Latest strike |
 | `airquality_tempest_last_rain_start_timestamp_seconds` | Latest rain start |
+
+The battery monitor sets `airquality_temperature_celsius` (if measured) and these, with `source="victron"` and `sensor_id` = `location` = the logger's name for it. `airquality_battery_reading_timestamp_seconds` is the one to alert on: it stops advancing when readings stop.
+
+| Metric | Description |
+|--------|-------------|
+| `airquality_victron_enabled` | 1 when recording runs, 0 when off or disabled (no label) |
+| `airquality_battery_state_of_charge_percent` | State of charge |
+| `airquality_battery_consumed_amp_hours` | Ah taken since full (negative, zero when full) |
+| `airquality_battery_voltage_volts` | One-minute mean voltage |
+| `airquality_battery_current_amperes` / `_current_min_amperes` / `_current_max_amperes` | One-minute mean and extremes, positive while charging |
+| `airquality_battery_power_watts` / `_power_min_watts` / `_power_max_watts` | One-minute mean and extremes, positive while charging |
+| `airquality_battery_starter_voltage_volts` / `_midpoint_voltage_volts` | Auxiliary input, if used |
+| `airquality_battery_reading_timestamp_seconds` | Start of the latest recorded minute |
 
 ## Dev Container
 
