@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { METRIC_COLORS, PARTICLE_BINS, isIndoorRoom, combinedChartOpts, buildCombinedDatasets, computeExclusiveBins, formatLatestValues } from '../room-charts.js';
+import { METRIC_COLORS, isIndoorRoom, combinedChartOpts, buildCombinedDatasets, computeExclusiveBins, formatLatestValues } from '../room-charts.js';
 
 // room-charts.js imports xTickCallback from charts.js which accesses Chart global
 vi.mock('../charts.js', () => ({ xTickCallback: vi.fn() }));
